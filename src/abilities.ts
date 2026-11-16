@@ -9,7 +9,7 @@
  */
 
 import type { GameState, Player } from "./logic.js";
-import { applyDamage, applyHeal, reduceMaxLife, applyBalance, nextEligiblePlayerIndex, overwriteCell, HOLE } from "./logic.js";
+import { applyDamage, applyHeal, reduceMaxLife, applyBalance, nextEligiblePlayerIndex, overwriteCell, HOLE, TEAM_COLORS, isTeamGame, checkWinner, bumpTurns } from "./logic.js";
 
 // ---------- Catálogo de habilidades ----------
 
@@ -23,7 +23,8 @@ export type AbilityId =
   | "reloj_roto"
   | "brujula_mal_imantada"
   | "goyslop"
-  | "malversion_fondos";
+  | "malversion_fondos"
+  | "traicion";
 
 /**
  * Parámetros configurables por el creador de la sala, uno por cada habilidad
@@ -41,6 +42,7 @@ export interface AbilityParamsMap {
   brujula_mal_imantada: { maxTurnosAtras: number };
   goyslop: { curacion: number; perdidaMaxima: number };
   malversion_fondos: Record<string, never>; // sin parámetros configurables
+  traicion: Record<string, never>; // sin parámetros configurables (solo existe en partidas por equipos)
 }
 
 export type AbilityParams<K extends AbilityId = AbilityId> = AbilityParamsMap[K];
@@ -242,14 +244,15 @@ export function advanceTurnAfterAbility(
   const turnHistory = [...abilities.turnHistory, actingPlayerId];
   const globalTurnIndex = abilities.globalTurnIndex + 1;
 
+  const players = bumpTurns(game.players, actingPlayerId);
   let nextIndex = game.currentPlayerIndex;
   if (game.status.kind === "playing") {
-    const next = nextEligiblePlayerIndex(game.players, game.currentPlayerIndex, disconnectedIds);
+    const next = nextEligiblePlayerIndex(players, game.currentPlayerIndex, disconnectedIds);
     if (next !== null) nextIndex = next;
   }
 
   return {
-    game: { ...game, currentPlayerIndex: nextIndex, turnStartedAt: Date.now() },
+    game: { ...game, players, currentPlayerIndex: nextIndex, turnStartedAt: Date.now() },
     abilities: { ...abilities, turnHistory, globalTurnIndex },
   };
 }
@@ -314,6 +317,33 @@ export function useBalanza(
 
   const balancedGame = applyBalance(game);
   return advanceTurnAfterAbility(balancedGame, abilities, playerId, "balanza", disconnectedIds);
+}
+
+/**
+ * Traición (solo en partidas por equipos): quien la usa cambia de bando. Sus fichas ya puestas pasan con él al bando
+ * nuevo (cuentan para las líneas de ese bando) y su color cambia. Si con eso su nuevo bando cierra una línea, gana.
+ * No se puede usar si eres el único de tu bando: no hay a quién traicionar.
+ */
+export function useTraicion(
+  game: GameState,
+  abilities: AbilitiesState,
+  playerId: number,
+  disconnectedIds: Set<number> = new Set()
+): { game: GameState; abilities: AbilitiesState } | null {
+  if (!hasAbility(abilities, playerId, "traicion")) return null;
+  if (!isTeamGame(game.players)) return null;
+  const me = game.players.find((p) => p.id === playerId);
+  if (!me || me.team === undefined) return null;
+  if (game.players.filter((p) => p.team === me.team && !p.eliminated).length <= 1) return null;
+
+  const newTeam = me.team === 0 ? 1 : 0;
+  const players = game.players.map((p) => (p.id === playerId ? { ...p, team: newTeam, color: TEAM_COLORS[newTeam] } : p));
+  let traitorGame: GameState = { ...game, players };
+  const win = checkWinner(traitorGame.board, traitorGame.boardConfig, players);
+  if (win) {
+    traitorGame = { ...traitorGame, status: { kind: "win", playerId: win.playerId, line: win.line, ...(win.team !== undefined ? { team: win.team } : {}) } };
+  }
+  return advanceTurnAfterAbility(traitorGame, abilities, playerId, "traicion", disconnectedIds);
 }
 
 // ---------- Targeting: elegir a quién le mandas un efecto ----------
@@ -580,6 +610,9 @@ export function usePostcognicion(
       break;
     case "balanza":
       result = useBalanza(game, lentAbilities, playerId, disconnectedIds);
+      break;
+    case "traicion":
+      result = useTraicion(game, lentAbilities, playerId, disconnectedIds);
       break;
     case "reloj_roto":
       result = useRelojRoto(game, lentAbilities, playerId, disconnectedIds);

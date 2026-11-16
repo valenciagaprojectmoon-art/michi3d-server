@@ -33,6 +33,8 @@ export type ClientMessage =
       lang?: Lang; // idioma de los mensajes del servidor para este jugador (por defecto español)
       boardConfig?: BoardConfig; // dimensión del cubo y de la línea (por defecto 3 y 3; el servidor la valida)
       sessionToken?: string; // sesión del inicio de sesión con Discord/Google (obligatoria si el servidor lo exige)
+      teamsMode?: boolean; // partida por equipos (2 bandos, mismo color = mismo bando)
+      eventsConfig?: EventsConfig; // eventos del tablero que se activan cada cierto numero de jugadas
     }
   | { type: "join_room"; roomCode: string; playerName: string; acceptedTerms: string; lang?: Lang; sessionToken?: string }
   | { type: "rematch" } // pide revancha; cuando todos los conectados la piden, se reinicia la partida
@@ -40,6 +42,7 @@ export type ClientMessage =
   | { type: "play_move"; index: number }
   | { type: "reset_game" }
   | { type: "leave_room" }
+  | { type: "set_team"; playerId: number; team: number } // solo el creador y antes de la primera jugada: cambia a alguien de bando
   | { type: "presence"; visible: boolean } // la pestaña está a la vista o no; quien pasa mucho rato fuera de la ventana se expulsa
   | { type: "end_game" } // solo el host puede; el servidor valida
   | { type: "set_locked"; locked: boolean } // solo el host puede; el servidor valida
@@ -58,7 +61,18 @@ export type ClientMessage =
 
 // ---------- Mensajes que el SERVIDOR envía al cliente ----------
 
+export type BoardEventKind = "marea" | "revuelta" | "agujero" | "lluvia";
+
+/** Eventos del tablero: cuales estan activos y cada cuantas jugadas pasan. */
+export interface EventsConfig {
+  marea?: { cada: number };
+  revuelta?: { cada: number };
+  agujero?: { cada: number };
+  lluvia?: { cada: number; cura: number };
+}
+
 export type ServerMessage =
+  | { type: "board_event"; kind: BoardEventKind; index?: number } // algo paso en el tablero: el cliente solo lo anima
   | { type: "ability_used"; ability: AbilityId; playerId: number; playerName: string } // alguien usó una habilidad: todos ven la animación
   | { type: "room_created"; roomCode: string; playerId: number; state: PublicRoomState }
   | { type: "room_joined"; roomCode: string; playerId: number; state: PublicRoomState }

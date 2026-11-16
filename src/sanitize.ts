@@ -35,6 +35,7 @@ export function sanitizeRoomConfigs(raw: {
   lifeConfig?: unknown;
   abilitiesConfig?: unknown;
   shuffleConfig?: unknown;
+  teamsMode?: boolean;
 }): RoomConfigs {
   const startingLife = int(obj(raw.lifeConfig).startingLife, LIMITS.startingLife[0], LIMITS.startingLife[1], 3);
   const cap = Math.max(1, startingLife - 1); // dano maximo por efecto
@@ -81,6 +82,7 @@ export function sanitizeRoomConfigs(raw: {
   if ("balanza" in a) abilitiesConfig.balanza = {};
   if ("reloj_roto" in a) abilitiesConfig.reloj_roto = {};
   if ("malversion_fondos" in a) abilitiesConfig.malversion_fondos = {};
+  if ("traicion" in a && raw.teamsMode === true) abilitiesConfig.traicion = {}; // sin equipos no tiene sentido
 
   let shuffleConfig: ShuffleConfig | null = null;
   if (raw.shuffleConfig && typeof raw.shuffleConfig === "object") {

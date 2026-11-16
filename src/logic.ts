@@ -23,6 +23,8 @@ export interface Player {
   name: string;
   color: string; // color hex para su marca
   eliminated: boolean; // true si llegó a 0 vidas en modo Vida (nunca vuelve a jugar en esta partida)
+  team?: number; // bando (0 o 1) en partidas por equipos; ausente en las partidas libres. Mismo color = mismo bando
+  turns?: number; // turnos que lleva jugados (solo por equipos): sirve para que dentro de un bando se turnen por igual
 }
 
 /** Tablero: size³ casillas indexadas linealmente (27 por defecto). */
@@ -260,8 +262,8 @@ export const WIN_LINES: WinLine[] = getWinLines(DEFAULT_BOARD_CONFIG);
 
 export type GameStatus =
   | { kind: "playing" }
-  | { kind: "win"; playerId: number; line: WinLine }
-  | { kind: "win_by_elimination"; playerId: number } // ganó porque todos los demás quedaron eliminados
+  | { kind: "win"; playerId: number; line: WinLine; team?: number }
+  | { kind: "win_by_elimination"; playerId: number; team?: number } // ganó porque todos los demás quedaron eliminados
   | { kind: "draw" }
   | { kind: "ended_by_host" }; // el creador de la sala terminó la partida manualmente
 
@@ -353,14 +355,32 @@ export function createInitialState(
  *
  * Es función pura y reutilizable: no muta el tablero, solo lo lee.
  */
+/** Colores de los dos bandos: mismo color = mismo equipo. */
+export const TEAM_COLORS = ["#ff5c5c", "#5c9dff"];
+
+/** true si la partida es por equipos (todos los jugadores llevan bando). */
+export function isTeamGame(players: Player[]): boolean {
+  return players.some((p) => p.team !== undefined);
+}
+
 export function checkWinner(
   board: Board,
-  config: BoardConfig = DEFAULT_BOARD_CONFIG
-): { playerId: number; line: WinLine } | null {
+  config: BoardConfig = DEFAULT_BOARD_CONFIG,
+  players: Player[] = []
+): { playerId: number; line: WinLine; team?: number } | null {
+  const teams = isTeamGame(players);
+  const teamOf = (id: number) => players.find((p) => p.id === id)?.team;
   for (const line of getWinLines(config)) {
     const first = board[line[0]];
-    if (first === null) continue;
-    if (line.every((i) => board[i] === first)) {
+    // Un hueco (fractal o nacido en plena partida) nunca es de nadie: una linea de huecos no gana.
+    if (first === null || first === HOLE) continue;
+    if (teams) {
+      const t = teamOf(first);
+      if (t === undefined) continue;
+      if (line.every((i) => { const m = board[i]; return m !== null && m !== HOLE && teamOf(m) === t; })) {
+        return { playerId: first, line, team: t };
+      }
+    } else if (line.every((i) => board[i] === first)) {
       return { playerId: first, line };
     }
   }
@@ -386,6 +406,16 @@ export function nextEligiblePlayerIndex(
   fromIndex: number,
   excludeIds: Set<number> = new Set()
 ): number | null {
+  if (isTeamGame(players)) {
+    // Por equipos los turnos alternan entre bandos, y dentro de cada bando juega quien lleva menos turnos
+    // (a igualdad, el de menor id): asi nadie se queda sin jugar aunque los bandos sean desiguales.
+    const eligible = (p: Player) => !p.eliminated && !excludeIds.has(p.id);
+    const curTeam = players[fromIndex]?.team;
+    const pick = (team: number | undefined) =>
+      players.filter((p) => p.team === team && eligible(p)).sort((a, b) => (a.turns ?? 0) - (b.turns ?? 0) || a.id - b.id)[0];
+    const chosen = pick(curTeam === 0 ? 1 : 0) ?? pick(curTeam);
+    return chosen ? players.indexOf(chosen) : null;
+  }
   for (let step = 1; step <= players.length; step++) {
     const candidateIndex = (fromIndex + step) % players.length;
     const candidate = players[candidateIndex];
@@ -394,6 +424,12 @@ export function nextEligiblePlayerIndex(
     }
   }
   return null;
+}
+
+/** Suma un turno jugado al jugador (solo importa en partidas por equipos; en las libres devuelve el mismo array). */
+export function bumpTurns(players: Player[], playerId: number): Player[] {
+  if (!isTeamGame(players)) return players;
+  return players.map((p) => (p.id === playerId ? { ...p, turns: (p.turns ?? 0) + 1 } : p));
 }
 
 /**
@@ -407,6 +443,21 @@ export function checkWinByElimination(players: Player[]): number | null {
     return active[0].id;
   }
   return null;
+}
+
+/**
+ * Estado de victoria por eliminacion: en una partida libre gana el unico que queda en pie; por equipos gana el bando
+ * cuando todos los que siguen en pie son suyos. null si la partida sigue.
+ */
+export function eliminationStatus(players: Player[]): GameStatus | null {
+  if (players.length <= 1) return null;
+  const active = players.filter((p) => !p.eliminated);
+  if (active.length === 0) return null;
+  if (isTeamGame(players)) {
+    const t = active[0].team;
+    return active.every((p) => p.team === t) ? { kind: "win_by_elimination", playerId: active[0].id, team: t } : null;
+  }
+  return active.length === 1 ? { kind: "win_by_elimination", playerId: active[0].id } : null;
 }
 
 /**
@@ -441,19 +492,20 @@ export function overwriteCell(
   const board = [...state.board];
   board[index] = newOwnerId;
 
-  const win = checkWinner(board, state.boardConfig);
+  const win = checkWinner(board, state.boardConfig, state.players);
   let status: GameStatus;
   if (win) {
-    status = { kind: "win", playerId: win.playerId, line: win.line };
+    status = { kind: "win", playerId: win.playerId, line: win.line, ...(win.team !== undefined ? { team: win.team } : {}) };
   } else if (isBoardFull(board)) {
     status = { kind: "draw" };
   } else {
     status = { kind: "playing" };
   }
 
+  const players = advanceTurn ? bumpTurns(state.players, state.players[state.currentPlayerIndex].id) : state.players;
   let nextIndex = state.currentPlayerIndex;
   if (advanceTurn && status.kind === "playing") {
-    const next = nextEligiblePlayerIndex(state.players, state.currentPlayerIndex, disconnectedIds);
+    const next = nextEligiblePlayerIndex(players, state.currentPlayerIndex, disconnectedIds);
     if (next !== null) nextIndex = next;
   }
 
@@ -462,6 +514,7 @@ export function overwriteCell(
     lastMoveIndex: index,
     board,
     status,
+    players,
     currentPlayerIndex: nextIndex,
     turnStartedAt: advanceTurn ? Date.now() : state.turnStartedAt,
   };
@@ -482,10 +535,8 @@ export function applyDamage(state: GameState, playerId: number, amount: number):
   let status = state.status;
   if (newLife <= 0) {
     players = state.players.map((p) => (p.id === playerId ? { ...p, eliminated: true } : p));
-    const winnerByElimination = checkWinByElimination(players);
-    if (winnerByElimination !== null) {
-      status = { kind: "win_by_elimination", playerId: winnerByElimination };
-    }
+    const elim = eliminationStatus(players);
+    if (elim) status = elim;
   }
 
   return { ...state, currentLife, players, status };
@@ -563,10 +614,8 @@ export function applyBalance(state: GameState): GameState {
     }
   }
   if (players !== nextState.players) {
-    const winnerByElimination = checkWinByElimination(players);
-    if (winnerByElimination !== null) {
-      status = { kind: "win_by_elimination", playerId: winnerByElimination };
-    }
+    const elim = eliminationStatus(players);
+    if (elim) status = elim;
   }
 
   return { ...nextState, players, status };
@@ -586,19 +635,20 @@ export function playMove(state: GameState, index: number, disconnectedIds: Set<n
   const board = [...state.board];
   board[index] = state.players[state.currentPlayerIndex].id;
 
-  const win = checkWinner(board, state.boardConfig);
+  const win = checkWinner(board, state.boardConfig, state.players);
   let status: GameStatus;
   if (win) {
-    status = { kind: "win", playerId: win.playerId, line: win.line };
+    status = { kind: "win", playerId: win.playerId, line: win.line, ...(win.team !== undefined ? { team: win.team } : {}) };
   } else if (isBoardFull(board)) {
     status = { kind: "draw" };
   } else {
     status = { kind: "playing" };
   }
 
+  const players = bumpTurns(state.players, state.players[state.currentPlayerIndex].id);
   let nextIndex = state.currentPlayerIndex;
   if (status.kind === "playing") {
-    const next = nextEligiblePlayerIndex(state.players, state.currentPlayerIndex, disconnectedIds);
+    const next = nextEligiblePlayerIndex(players, state.currentPlayerIndex, disconnectedIds);
     // Si no queda nadie elegible (todos desconectados a la vez), nos quedamos donde estábamos;
     // el servidor reintentará cuando alguien vuelva a conectarse.
     if (next !== null) nextIndex = next;
@@ -609,6 +659,7 @@ export function playMove(state: GameState, index: number, disconnectedIds: Set<n
     lastMoveIndex: index,
     board,
     status,
+    players,
     currentPlayerIndex: nextIndex,
     turnStartedAt: Date.now(),
   };
@@ -619,7 +670,7 @@ export function playMove(state: GameState, index: number, disconnectedIds: Set<n
  * inicial configurado, mismos timerConfig/lifeConfig que ya tenía la sala.
  */
 export function resetGame(state: GameState): GameState {
-  const revivedPlayers = state.players.map((p) => ({ ...p, eliminated: false }));
+  const revivedPlayers = state.players.map((p) => ({ ...p, eliminated: false, ...(p.team !== undefined ? { turns: 0 } : {}) }));
   return createInitialState(revivedPlayers, state.timerConfig, state.lifeConfig, state.boardConfig);
 }
 
@@ -665,9 +716,11 @@ export function applyTurnTimeout(state: GameState, disconnectedIds: Set<number> 
   }
 
   // skip_turn (o random_move sin casillas disponibles): avanza el turno sin tocar el tablero.
-  const next = nextEligiblePlayerIndex(nextState.players, nextState.currentPlayerIndex, disconnectedIds);
+  const players = bumpTurns(nextState.players, timedOutPlayer.id);
+  const next = nextEligiblePlayerIndex(players, nextState.currentPlayerIndex, disconnectedIds);
   return {
     ...nextState,
+    players,
     currentPlayerIndex: next !== null ? next : nextState.currentPlayerIndex,
     turnStartedAt: Date.now(),
   };

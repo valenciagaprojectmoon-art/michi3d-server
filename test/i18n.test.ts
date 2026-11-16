@@ -1,6 +1,7 @@
 // Comprueba que NINGÚN texto se quede sin traducir (servidor y frontend) y que los {parámetros} cuadren.
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { SERVER_EN, SERVER_DE, translateServer } from "../src/servertext.js";
 import { pickLang, renderErrorPage, errorText } from "../src/errorpages.js";
 
@@ -52,8 +53,8 @@ ok(!renderErrorPage(404, "es", '"><script>alert(1)</script>').includes("<script>
 // ---------- Frontend ----------
 const frontSrc = path.join("..", "michi3d", "src");
 if (fs.existsSync(frontSrc)) {
-  const { EN } = await import(path.resolve(frontSrc, "i18n/en.ts"));
-  const { DE } = await import(path.resolve(frontSrc, "i18n/de.ts"));
+  const { EN } = await import(pathToFileURL(path.resolve(frontSrc, "i18n/en.ts")).href);
+  const { DE } = await import(pathToFileURL(path.resolve(frontSrc, "i18n/de.ts")).href);
   const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? walk(path.join(d, e.name)) : /\.(tsx?|ts)$/.test(e.name) ? [path.join(d, e.name)] : []);
   const keys = new Set<string>();

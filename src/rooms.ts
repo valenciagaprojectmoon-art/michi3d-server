@@ -3,7 +3,7 @@
  * es un módulo de estado en memoria, testeable de forma aislada.
  */
 
-import { createInitialState, playMove, resetGame, applyTurnTimeout, nextEligiblePlayerIndex } from "./logic.js";
+import { createInitialState, playMove, resetGame, applyTurnTimeout, nextEligiblePlayerIndex, TEAM_COLORS, HOLE, isTeamGame } from "./logic.js";
 import type { GameState, Player, TimerConfig, LifeConfig, BoardConfig } from "./logic.js";
 import {
   createInitialAbilitiesState,
@@ -15,6 +15,7 @@ import {
   useMalversionFondos as abilityMalversionFondos,
   usePostcognicion as abilityPostcognicion,
   pickCopiedAbility,
+  useTraicion as abilityTraicion,
   useBrujula as abilityBrujula,
   useAcelerador as abilityAcelerador,
   applyAceleradorLateness,
@@ -27,6 +28,8 @@ import {
   reshuffleHandForTurn,
 } from "./abilities.js";
 import { sanitizeRoomConfigs } from "./sanitize.js";
+import { sanitizeEventsConfig, applyBoardEvent, EVENT_KINDS } from "./events.js";
+import type { BoardEventKind, EventsConfig } from "./protocol.js";
 import type { AbilitiesState, AbilitiesConfig, AbilityId, ActiveEffect, ShuffleConfig } from "./abilities.js";
 import type { ChatMessage } from "./protocol.js";
 
@@ -68,6 +71,9 @@ export interface Room {
   locked: boolean; // true = nadie nuevo puede unirse (excepto el host, que siempre puede reentrar)
   rematchVotes: number[]; // jugadores que ya pidieron revancha (se vacía al reiniciar la partida)
   statsRecorded: boolean; // si el resultado de esta partida ya se sumó a la clasificación (se limpia al reiniciar)
+  teamsMode?: boolean; // partida por equipos: dos bandos, mismo color = mismo bando
+  eventsConfig?: EventsConfig; // eventos del tablero activos y cada cuántas jugadas pasan
+  moveCount?: number; // jugadas hechas en esta partida (para disparar los eventos)
   chatHistory: ChatMessage[]; // últimos mensajes de la sala, para que un jugador que se une vea el contexto
 }
 
@@ -142,6 +148,37 @@ function settleTurnEnd(
   room.abilities = settled.abilities;
 }
 
+export interface BoardEventNotice {
+  kind: BoardEventKind;
+  index?: number;
+}
+
+/** Bando de quien entra a una sala por equipos: el que tenga menos jugadores (sin contar a los expulsados). */
+function nextTeam(room: Room): number | undefined {
+  if (!room.teamsMode) return undefined;
+  const count = (t: number) => room.game.players.filter((p) => p.team === t && !room.players[p.id]?.expelled).length;
+  return count(0) <= count(1) ? 0 : 1;
+}
+
+/** Cuenta una jugada y dispara los eventos del tablero que toquen. Devuelve lo que pasó para que el servidor lo anuncie. */
+function tickBoardEvents(room: Room): BoardEventNotice[] {
+  const cfg = room.eventsConfig;
+  if (!cfg) return [];
+  room.moveCount = (room.moveCount ?? 0) + 1;
+  const out: BoardEventNotice[] = [];
+  for (const kind of EVENT_KINDS) {
+    const c = cfg[kind];
+    if (!c || room.game.status.kind !== "playing") continue;
+    if (room.moveCount % c.cada !== 0) continue;
+    const r = applyBoardEvent(room.game, kind, kind === "lluvia" ? (cfg.lluvia?.cura ?? 1) : 1);
+    if (r) {
+      room.game = r.game;
+      out.push({ kind, index: r.index });
+    }
+  }
+  return out;
+}
+
 export class RoomManager {
   private rooms = new Map<string, Room>();
 
@@ -166,9 +203,11 @@ export class RoomManager {
     abilitiesConfig: AbilitiesConfig = {},
     shuffleConfig: ShuffleConfig | null = null,
     boardConfig: Partial<BoardConfig> | null = null,
-    userId: string | null = null
+    userId: string | null = null,
+    teamsMode: boolean = false,
+    eventsConfig: unknown = undefined
   ): { room: Room; player: RoomPlayer } {
-    const cfg = sanitizeRoomConfigs({ timerConfig, lifeConfig, abilitiesConfig, shuffleConfig });
+    const cfg = sanitizeRoomConfigs({ timerConfig, lifeConfig, abilitiesConfig, shuffleConfig, teamsMode });
     const code = this.generateRoomCode();
     const hostPlayer: RoomPlayer = {
       id: 0,
@@ -180,7 +219,9 @@ export class RoomManager {
     };
 
     const gamePlayers: Player[] = [
-      { id: 0, name: hostPlayer.name, color: PLAYER_COLORS[0], eliminated: false },
+      teamsMode
+        ? { id: 0, name: hostPlayer.name, color: TEAM_COLORS[0], eliminated: false, team: 0, turns: 0 }
+        : { id: 0, name: hostPlayer.name, color: PLAYER_COLORS[0], eliminated: false },
     ];
 
     let abilities = createInitialAbilitiesState(cfg.abilitiesConfig, cfg.shuffleConfig);
@@ -199,6 +240,9 @@ export class RoomManager {
       chatHistory: [],
       rematchVotes: [],
       statsRecorded: false,
+      teamsMode,
+      eventsConfig: sanitizeEventsConfig(eventsConfig),
+      moveCount: 0,
     };
 
     this.rooms.set(code, room);
@@ -261,7 +305,7 @@ export class RoomManager {
       vacant.isHost = !room.players.some((p) => p !== vacant && p.isHost);
       room.game = {
         ...room.game,
-        players: room.game.players.map((pl) => (pl.id === id ? { id, name: trimmedName, color: PLAYER_COLORS[id], eliminated: false } : pl)),
+        players: room.game.players.map((pl) => (pl.id === id ? { ...pl, name: trimmedName, eliminated: false, ...(pl.team !== undefined ? { turns: 0 } : {}) } : pl)),
         currentLife: { ...room.game.currentLife, [id]: room.game.lifeConfig.startingLife },
         maxLife: { ...room.game.maxLife, [id]: room.game.lifeConfig.startingLife },
       };
@@ -285,12 +329,15 @@ export class RoomManager {
       isHost: false,
       userId,
     };
+    const team = nextTeam(room);
     room.players.push(newPlayer);
     room.game = {
       ...room.game,
       players: [
         ...room.game.players,
-        { id: newId, name: newPlayer.name, color: PLAYER_COLORS[newId], eliminated: false },
+        team === undefined
+          ? { id: newId, name: newPlayer.name, color: PLAYER_COLORS[newId], eliminated: false }
+          : { id: newId, name: newPlayer.name, color: TEAM_COLORS[team], eliminated: false, team, turns: 0 },
       ],
       currentLife: { ...room.game.currentLife, [newId]: room.game.lifeConfig.startingLife },
       maxLife: { ...room.game.maxLife, [newId]: room.game.lifeConfig.startingLife },
@@ -314,7 +361,7 @@ export class RoomManager {
    * Aplica una jugada, validando que quien la hace sea efectivamente
    * el jugador cuyo turno es. Devuelve error en vez de aplicar si no.
    */
-  playMove(code: string, playerId: number, index: number): { room: Room; consumedEffects: ActiveEffect[] } | { error: string } {
+  playMove(code: string, playerId: number, index: number): { room: Room; consumedEffects: ActiveEffect[]; events: BoardEventNotice[] } | { error: string } {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return { error: "La sala ya no existe." };
 
@@ -343,8 +390,9 @@ export class RoomManager {
       };
     }
     settleTurnEnd(room, currentPlayer.id, historyLenBefore, turnStartedBefore);
+    const events = cellBefore == null && room.game.board[index] != null ? tickBoardEvents(room) : [];
     const consumedEffects = consumeEffectsForNewTurn(room, currentPlayer.id);
-    return { room, consumedEffects };
+    return { room, consumedEffects, events };
   }
 
   /**
@@ -398,6 +446,7 @@ export class RoomManager {
     room.game = resetGame(room.game);
     room.rematchVotes = [];
     room.statsRecorded = false;
+    room.moveCount = 0;
     room.abilities = createInitialAbilitiesState(room.abilities.config, room.abilities.shuffle);
 
     if (room.abilities.shuffle) {
@@ -487,6 +536,47 @@ export class RoomManager {
     settleTurnEnd(room, playerId, historyLenBefore, turnStartedBefore);
     const consumedEffects = consumeEffectsForNewTurn(room, playerId);
     return { room, consumedEffects };
+  }
+
+  /** Traición: cambias de bando (solo en partidas por equipos). Ver useTraicion en abilities.ts. */
+  useTraicion(code: string, playerId: number): { room: Room; consumedEffects: ActiveEffect[] } | { error: string } {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { error: "La sala ya no existe." };
+    const turnError = this.validateOwnTurn(room, playerId);
+    if (turnError) return { error: turnError };
+    if (!isTeamGame(room.game.players)) return { error: "La traición solo existe en partidas por equipos." };
+    const me = room.game.players.find((p) => p.id === playerId);
+    if (!me || room.game.players.filter((p) => p.team === me.team && !p.eliminated).length <= 1) {
+      return { error: "Eres el único de tu bando: no puedes traicionar a nadie." };
+    }
+    const historyLenBefore = room.abilities.turnHistory.length;
+    const turnStartedBefore = room.game.turnStartedAt;
+    const result = abilityTraicion(room.game, room.abilities, playerId, disconnectedIds(room));
+    if (!result) return { error: "No puedes usar Traición ahora mismo." };
+    room.game = result.game;
+    room.abilities = result.abilities;
+    settleTurnEnd(room, playerId, historyLenBefore, turnStartedBefore);
+    const consumedEffects = consumeEffectsForNewTurn(room, playerId);
+    return { room, consumedEffects };
+  }
+
+  /** El creador cambia a alguien de bando. Solo antes de la primera jugada, para no alterar una partida empezada. */
+  setTeam(code: string, byPlayerId: number, targetId: number, team: number): { room: Room } | { error: string } {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { error: "La sala ya no existe." };
+    if (!room.teamsMode) return { error: "Esta sala no es por equipos." };
+    if (!room.players[byPlayerId]?.isHost) return { error: "Solo el creador de la sala puede cambiar los bandos." };
+    if (room.game.board.some((m) => m !== null && m !== HOLE) || room.abilities.globalTurnIndex > 0) {
+      return { error: "Los bandos solo se pueden cambiar antes de la primera jugada." };
+    }
+    if (team !== 0 && team !== 1) return { error: "Bando no válido." };
+    const target = room.game.players.find((p) => p.id === targetId);
+    if (!target || room.players[targetId]?.expelled) return { error: "Ese jugador no existe." };
+    if (target.team === team) return { room };
+    const same = room.game.players.filter((p) => p.team === team && !room.players[p.id]?.expelled).length;
+    if (same >= 3) return { error: "Un bando no puede tener más de 3 jugadores." };
+    room.game = { ...room.game, players: room.game.players.map((p) => (p.id === targetId ? { ...p, team, color: TEAM_COLORS[team] } : p)) };
+    return { room };
   }
 
   /** Globo de Pintura: desorienta la pantalla de un objetivo elegido. Ver useGloboPintura en abilities.ts. */

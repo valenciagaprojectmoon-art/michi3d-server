@@ -362,7 +362,7 @@ function toPublicState(room: Room): PublicRoomState {
 function recordStatsIfFinished(room: Room) {
   if (room.statsRecorded || room.game.status.kind === "playing") return;
   room.statsRecorded = true;
-  const results = computeOutcomes(room.game.status, room.players.map((p) => ({ id: p.id, userId: p.userId })));
+  const results = computeOutcomes(room.game.status, room.players.map((p) => ({ id: p.id, userId: p.userId, team: room.game.players[p.id]?.team })));
   if (results.length > 0) userStore.recordGame(results).catch((err) => logError("guardar resultados", err));
 }
 
@@ -519,7 +519,9 @@ wss.on("connection", (ws, req) => {
           msg.abilitiesConfig,
           msg.shuffleConfig,
           msg.boardConfig,
-          auth.userId
+          auth.userId,
+          msg.teamsMode === true,
+          msg.eventsConfig
         );
         if (auth.userId) {
           meta.userId = auth.userId;
@@ -594,7 +596,22 @@ wss.on("connection", (ws, req) => {
           return;
         }
         broadcastState(result.room);
+        for (const ev of result.events) broadcastToRoom(result.room, { type: "board_event", kind: ev.kind, index: ev.index });
         notifyConsumedEffects(result.room, result.consumedEffects);
+        break;
+      }
+
+      case "set_team": {
+        if (!meta.roomCode) return;
+        const room = roomManager.getRoom(meta.roomCode);
+        const player = room?.players.find((p) => p.socketId === socketId);
+        if (!room || !player) return;
+        const result = roomManager.setTeam(meta.roomCode, player.id, msg.playerId, msg.team);
+        if ("error" in result) {
+          send(ws, { type: "error", message: result.error });
+          return;
+        }
+        broadcastState(result.room);
         break;
       }
 
@@ -662,6 +679,9 @@ wss.on("connection", (ws, req) => {
             break;
           case "balanza":
             result = roomManager.useBalanza(meta.roomCode, player.id);
+            break;
+          case "traicion":
+            result = roomManager.useTraicion(meta.roomCode, player.id);
             break;
           case "globo_pintura":
             if (msg.targetPlayerId === undefined) {
