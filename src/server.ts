@@ -601,6 +601,17 @@ wss.on("connection", (ws, req) => {
         break;
       }
 
+      case "react": {
+        if (!meta.roomCode) return;
+        const r = roomManager.reactionTargets(meta.roomCode, socketId, msg.reaction, msg.teamOnly === true);
+        if (!r) return;
+        for (const p of r.recipients) {
+          const target = p.socketId ? socketsById.get(p.socketId) : undefined;
+          if (target) send(target, { type: "reaction", ...r.payload });
+        }
+        break;
+      }
+
       case "set_team": {
         if (!meta.roomCode) return;
         const room = roomManager.getRoom(meta.roomCode);

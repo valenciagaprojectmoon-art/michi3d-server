@@ -29,7 +29,8 @@ import {
 } from "./abilities.js";
 import { sanitizeRoomConfigs } from "./sanitize.js";
 import { sanitizeEventsConfig, applyBoardEvent, EVENT_KINDS } from "./events.js";
-import type { BoardEventKind, EventsConfig } from "./protocol.js";
+import { REACTIONS } from "./protocol.js";
+import type { BoardEventKind, EventsConfig, ReactionId } from "./protocol.js";
 import type { AbilitiesState, AbilitiesConfig, AbilityId, ActiveEffect, ShuffleConfig } from "./abilities.js";
 import type { ChatMessage } from "./protocol.js";
 
@@ -74,6 +75,8 @@ export interface Room {
   teamsMode?: boolean; // partida por equipos: dos bandos, mismo color = mismo bando
   eventsConfig?: EventsConfig; // eventos del tablero activos y cada cuántas jugadas pasan
   moveCount?: number; // jugadas hechas en esta partida (para disparar los eventos)
+  lastCell?: Record<number, number>; // ultima casilla que puso cada jugador (ahi sale su globo de reaccion)
+  lastReactionAt?: Record<number, number>; // cuando reacciono cada jugador por ultima vez (limite de una cada 1,2 s)
   chatHistory: ChatMessage[]; // últimos mensajes de la sala, para que un jugador que se une vea el contexto
 }
 
@@ -388,6 +391,7 @@ export class RoomManager {
         turnHistory: [...room.abilities.turnHistory, currentPlayer.id],
         globalTurnIndex: room.abilities.globalTurnIndex + 1,
       };
+      room.lastCell = { ...(room.lastCell ?? {}), [currentPlayer.id]: index };
     }
     settleTurnEnd(room, currentPlayer.id, historyLenBefore, turnStartedBefore);
     const events = cellBefore == null && room.game.board[index] != null ? tickBoardEvents(room) : [];
@@ -447,6 +451,7 @@ export class RoomManager {
     room.rematchVotes = [];
     room.statsRecorded = false;
     room.moveCount = 0;
+    room.lastCell = {};
     room.abilities = createInitialAbilitiesState(room.abilities.config, room.abilities.shuffle);
 
     if (room.abilities.shuffle) {
@@ -536,6 +541,32 @@ export class RoomManager {
     settleTurnEnd(room, playerId, historyLenBefore, turnStartedBefore);
     const consumedEffects = consumeEffectsForNewTurn(room, playerId);
     return { room, consumedEffects };
+  }
+
+  /**
+   * Una reaccion (globo) de un jugador. Devuelve a quien hay que mandarsela, o null si se rechaza: reaccion que no
+   * existe, jugador expulsado o que reacciona demasiado seguido (una cada 1,2 s). Con teamOnly en una sala por
+   * equipos solo la ven los de su bando. El globo sale sobre la ultima casilla que puso el jugador.
+   */
+  reactionTargets(
+    code: string,
+    socketId: string,
+    reaction: ReactionId,
+    teamOnly: boolean,
+    now: number = Date.now()
+  ): { payload: { playerId: number; reaction: ReactionId; index?: number }; recipients: RoomPlayer[] } | null {
+    const room = this.rooms.get(code.toUpperCase());
+    const player = room?.players.find((p) => p.socketId === socketId);
+    if (!room || !player || player.expelled) return null;
+    if (!(REACTIONS as readonly string[]).includes(reaction)) return null;
+    if (now - (room.lastReactionAt?.[player.id] ?? 0) < 1200) return null;
+    room.lastReactionAt = { ...(room.lastReactionAt ?? {}), [player.id]: now };
+    const myTeam = room.game.players[player.id]?.team;
+    const onlyTeam = teamOnly && room.teamsMode === true;
+    const recipients = room.players.filter(
+      (p) => p.connected && !!p.socketId && !p.expelled && (!onlyTeam || room.game.players[p.id]?.team === myTeam)
+    );
+    return { payload: { playerId: player.id, reaction, index: room.lastCell?.[player.id] }, recipients };
   }
 
   /** Traición: cambias de bando (solo en partidas por equipos). Ver useTraicion en abilities.ts. */

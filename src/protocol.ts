@@ -42,6 +42,7 @@ export type ClientMessage =
   | { type: "play_move"; index: number }
   | { type: "reset_game" }
   | { type: "leave_room" }
+  | { type: "react"; reaction: ReactionId; teamOnly?: boolean } // un globo sobre tu ultima ficha; teamOnly: solo lo ve tu bando
   | { type: "set_team"; playerId: number; team: number } // solo el creador y antes de la primera jugada: cambia a alguien de bando
   | { type: "presence"; visible: boolean } // la pestaña está a la vista o no; quien pasa mucho rato fuera de la ventana se expulsa
   | { type: "end_game" } // solo el host puede; el servidor valida
@@ -61,6 +62,10 @@ export type ClientMessage =
 
 // ---------- Mensajes que el SERVIDOR envía al cliente ----------
 
+/** Globos de reaccion: pictogramas sin texto. El cliente los dibuja; el servidor solo valida cual es y a quien se manda. */
+export const REACTIONS = ["risa", "calavera", "fuego", "ojo", "rayo", "corona", "daga", "lagrima"] as const;
+export type ReactionId = (typeof REACTIONS)[number];
+
 export type BoardEventKind = "marea" | "revuelta" | "agujero" | "lluvia";
 
 /** Eventos del tablero: cuales estan activos y cada cuantas jugadas pasan. */
@@ -72,6 +77,7 @@ export interface EventsConfig {
 }
 
 export type ServerMessage =
+  | { type: "reaction"; playerId: number; reaction: ReactionId; index?: number } // globo de alguien, anclado a su ultima casilla
   | { type: "board_event"; kind: BoardEventKind; index?: number } // algo paso en el tablero: el cliente solo lo anima
   | { type: "ability_used"; ability: AbilityId; playerId: number; playerName: string } // alguien usó una habilidad: todos ven la animación
   | { type: "room_created"; roomCode: string; playerId: number; state: PublicRoomState }
