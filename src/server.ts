@@ -7,7 +7,7 @@
 import http from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { RoomManager } from "./rooms.js";
+import { RoomManager, MAX_PLAYERS_PER_ROOM } from "./rooms.js";
 import type { Room } from "./rooms.js";
 import type { ClientMessage, ServerMessage, PublicRoomState, ChatMessage } from "./protocol.js";
 import { TERMS_VERSION } from "./protocol.js";
@@ -344,7 +344,7 @@ function toPublicState(room: Room): PublicRoomState {
     connectedPlayerIds: room.players.filter((p) => p.connected).map((p) => p.id),
     hostId: host ? host.id : 0,
     locked: room.locked,
-    maxPlayers: 4,
+    maxPlayers: MAX_PLAYERS_PER_ROOM,
     abilitiesConfig: room.abilities.config,
     assignedAbilities: room.abilities.assigned,
     shuffle: room.abilities.shuffle,

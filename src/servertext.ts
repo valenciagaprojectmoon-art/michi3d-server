@@ -19,7 +19,7 @@ export const SERVER_EN: Record<string, string> = {
   "Ese nombre ya lo usa otra cuenta en la sala.": "That name is already used by another account in the room.",
   // rooms.ts
   "El creador de la sala ha deshabilitado nuevos ingresos.": "The room creator has disabled new players joining.",
-  "La sala ya está llena (máximo 4 jugadores).": "The room is already full (maximum 4 players).",
+  "La sala ya está llena (máximo 16 jugadores).": "The room is already full (maximum 16 players).",
   "La sala ya no existe.": "The room no longer exists.",
   "La partida ya terminó.": "The game has already ended.",
   "No es tu turno.": "It's not your turn.",
@@ -85,7 +85,7 @@ export const SERVER_DE: Record<string, string> = {
   "No se pudo comprobar tu sesión, prueba otra vez.": "Deine Sitzung konnte nicht geprüft werden, versuch es nochmal.",
   "Ese nombre ya lo usa otra cuenta en la sala.": "Diesen Namen benutzt schon ein anderes Konto im Raum.",
   "El creador de la sala ha deshabilitado nuevos ingresos.": "Der Raumersteller hat neue Beitritte deaktiviert.",
-  "La sala ya está llena (máximo 4 jugadores).": "Der Raum ist schon voll (maximal 4 Spieler).",
+  "La sala ya está llena (máximo 16 jugadores).": "Der Raum ist schon voll (maximal 16 Spieler).",
   "La sala ya no existe.": "Den Raum gibt es nicht mehr.",
   "La partida ya terminó.": "Die Partie ist schon vorbei.",
   "No es tu turno.": "Du bist nicht dran.",

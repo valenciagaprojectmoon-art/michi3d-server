@@ -17,13 +17,14 @@ function nuevaSala() {
 function llena() {
   const t = nuevaSala();
   for (const [n, s] of [["Beto", "s2"], ["Caro", "s3"], ["Dani", "s4"]]) t.rm.joinRoom(t.code, n, s);
+  for (let i = 5; i <= 16; i++) t.rm.joinRoom(t.code, "Jug" + i, "s" + i);
   return t;
 }
 
 // ---- expulsion ----
 {
   const { rm, room, code } = llena();
-  ok("error" in rm.joinRoom(code, "Eva", "s5"), "la sala de 4 esta llena");
+  ok("error" in rm.joinRoom(code, "Eva", "s99"), "la sala de 16 esta llena");
   rm.setPresence(code, "s2", false);
   rm.setPresence(code, "s3", false);
   const t = Date.now();
@@ -31,7 +32,7 @@ function llena() {
   const out = rm.sweepAbsent(t + 61_000, 60_000, 90_000);
   ok(out.length === 2 && out.every((o) => o.room.players[o.player.id].expelled === true), "los dos ocultos pasan de 60 s y se expulsan");
   ok(room.players[0].connected && !room.players[0].expelled, "quien sigue a la vista no se toca");
-  const eva = rm.joinRoom(code, "Eva", "s5");
+  const eva = rm.joinRoom(code, "Eva", "s99");
   ok(!("error" in eva) && eva.player.id === 1 && eva.player.name === "Eva" && !eva.reconnected, "un hueco expulsado se reutiliza al entrar alguien");
   ok(!("error" in eva) && eva.room.game.currentLife[1] === 10 && eva.room.game.players[1].name === "Eva" && !eva.room.game.players[1].eliminated, "quien ocupa el hueco empieza con vida y nombre nuevos");
   ok(!("error" in eva) && eva.room.abilities.assigned[1].includes("chicharron"), "y con sus habilidades");
@@ -75,7 +76,7 @@ function llena() {
   room.game = { ...room.game, board: room.game.board.map((m, i) => (i === 0 ? 2 : m)) };
   rm.setPresence(code, "s3", false);
   rm.sweepAbsent(Date.now() + 61_000, 60_000, 90_000);
-  ok("error" in rm.joinRoom(code, "Eva", "s5"), "si el expulsado dejo fichas, su hueco no se reutiliza");
+  ok("error" in rm.joinRoom(code, "Eva", "s99"), "si el expulsado dejo fichas, su hueco no se reutiliza");
 }
 
 // ---- Postcognicion ----

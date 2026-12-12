@@ -34,14 +34,19 @@ import type { BoardEventKind, EventsConfig, ReactionId } from "./protocol.js";
 import type { AbilitiesState, AbilitiesConfig, AbilityId, ActiveEffect, ShuffleConfig } from "./abilities.js";
 import type { ChatMessage } from "./protocol.js";
 
-export const MAX_PLAYERS_PER_ROOM = 4;
+export const MAX_PLAYERS_PER_ROOM = 16;
 const ROOM_CODE_LENGTH = 4;
 const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sin O/0/I/1 para evitar confusión al escribir el código
 const EMPTY_ROOM_TTL_MS = 5 * 60 * 1000; // sala vacía se borra tras 5 min sin nadie conectado
 const CHAT_MESSAGE_MAX_LENGTH = 500; // recorta mensajes larguísimos, no bloquea el envío
 const CHAT_HISTORY_LIMIT = 100; // mensajes más viejos se descartan al superar este límite
 
-const PLAYER_COLORS = ["#ff5c5c", "#5c9dff", "#5cff8f", "#ffd75c"];
+const PLAYER_COLORS = [
+  "#ff5c5c", "#5c9dff", "#5cff8f", "#ffd75c",
+  "#ff9a3c", "#c77dff", "#3ce6d2", "#ff7ab8",
+  "#a3e635", "#7a8cff", "#f5f5dc", "#b5651d",
+  "#00b8d9", "#e6194b", "#9a9a9a", "#ffb3a7",
+];
 
 export interface RoomPlayer {
   id: number;
@@ -320,7 +325,7 @@ export class RoomManager {
     }
 
     if (room.players.length >= MAX_PLAYERS_PER_ROOM) {
-      return { error: "La sala ya está llena (máximo 4 jugadores)." };
+      return { error: "La sala ya está llena (máximo 16 jugadores)." };
     }
 
     const newId = room.players.length;
